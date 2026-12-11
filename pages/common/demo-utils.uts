@@ -1,4 +1,8 @@
 export function getStoredString(key : string, defaultValue : string) : string {
+	// iOS 的同步 Storage 桥接在部分版本会抛错，改用 loadStoredString 异步回填。
+	// #ifdef APP-IOS
+	return defaultValue
+	// #endif
 	const value = uni.getStorageSync(key)
 	if (typeof value === 'string' && value.length > 0) {
 		return value
@@ -7,12 +11,44 @@ export function getStoredString(key : string, defaultValue : string) : string {
 }
 
 export function setStoredString(key : string, value : string) {
-	// iOS uni-app-x 当前同步 Storage 桥接会因返回 undefined 抛错。
-	// 缓存仅用于 Demo 输入框回填，不影响 SDK 接口测试，iOS 先跳过持久化。
+	// iOS 使用异步接口，避免 setStorageSync 返回值过桥异常；
+	// Android / Harmony 继续用同步接口，输入过程中即可落盘。
 	// #ifdef APP-IOS
+	uni.setStorage({
+		key: key,
+		data: value
+	})
 	return
 	// #endif
 	uni.setStorageSync(key, value)
+}
+
+export function removeStoredString(key : string) {
+	// #ifdef APP-IOS
+	uni.removeStorage({
+		key: key
+	})
+	return
+	// #endif
+	uni.removeStorageSync(key)
+}
+
+/** 异步读取一个字符串，用于 iOS 启动时回填输入框。 */
+export function loadStoredString(key : string, defaultValue : string, onLoaded : (value : string) => void) {
+	uni.getStorage({
+		key: key,
+		success: (res) => {
+			const value = res.data
+			if (typeof value === 'string' && (value as string).length > 0) {
+				onLoaded(value as string)
+			} else {
+				onLoaded(defaultValue)
+			}
+		},
+		fail: (_) => {
+			onLoaded(defaultValue)
+		}
+	})
 }
 
 export function getStoredBoolean(key : string, defaultValue : boolean) : boolean {

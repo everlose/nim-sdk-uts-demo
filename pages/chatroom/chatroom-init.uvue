@@ -14,6 +14,7 @@
 			<view class="button-row">
 				<button class="action-btn action-primary" :disabled="running" @tap="handleInit">初始化</button>
 				<button class="action-btn" :disabled="running || !initialized" @tap="handleReset">重置客户端</button>
+				<button class="action-btn" :disabled="running" @tap="handleClearStored">清空本地填写</button>
 				<text class="state-text" :class="initialized ? 'state-on' : 'state-off'">
 					{{ initialized ? '已初始化' : '未初始化' }}
 				</text>
@@ -30,7 +31,7 @@
 			</view>
 			<view class="field">
 				<text class="label">Token</text>
-				<input class="input" :value="token" placeholder="聊天室登录 Token" @input="onTokenInput" />
+				<input class="input" :value="token" :password="true" placeholder="聊天室登录 Token（仅保存在本机）" @input="onTokenInput" />
 			</view>
 			<view class="field">
 				<text class="label">聊天室 ID</text>
@@ -72,7 +73,7 @@
 		V2NIMChatroomEnterResult
 	} from '@/uni_modules/nim-uts-sdk'
 	import { DEMO_APP_CONFIG } from '../common/demo-config.uts'
-	import { getStoredString, setStoredString } from '../common/demo-utils.uts'
+	import { getStoredString, loadStoredString, removeStoredString, setStoredString } from '../common/demo-utils.uts'
 	import { isDemoSdkInitialized, markDemoSdkInitialized } from '../common/demo-sdk-state.uts'
 	import {
 		ensureChatroomClient,
@@ -101,23 +102,49 @@
 
 	const onAppKeyInput = (e : InputEvent) => {
 		appKey.value = e.detail.value
+		setStoredString('demo_appkey', appKey.value)
 	}
 
 	const onAccountIdInput = (e : InputEvent) => {
 		accountId.value = e.detail.value
+		setStoredString('demo_accountId', accountId.value)
 	}
 
 	const onTokenInput = (e : InputEvent) => {
 		token.value = e.detail.value
+		setStoredString('demo_token', token.value)
 	}
 
 	const onRoomIdInput = (e : InputEvent) => {
 		roomId.value = e.detail.value
+		setStoredString('demo_chatroom_roomId', roomId.value)
 	}
 
 	const onRoomNickInput = (e : InputEvent) => {
 		roomNick.value = e.detail.value
+		setStoredString('demo_chatroom_roomNick', roomNick.value)
 	}
+
+	// iOS 的同步 Storage 桥接可能不可用，启动时异步回填一次；已输入的内容不覆盖。
+	// #ifdef APP-IOS
+	onLoad(() => {
+		loadStoredString('demo_appkey', DEMO_APP_CONFIG.appKey, (value) => {
+			if (appKey.value.length == 0) appKey.value = value
+		})
+		loadStoredString('demo_accountId', DEMO_APP_CONFIG.accountId, (value) => {
+			if (accountId.value.length == 0) accountId.value = value
+		})
+		loadStoredString('demo_token', DEMO_APP_CONFIG.token, (value) => {
+			if (token.value.length == 0) token.value = value
+		})
+		loadStoredString('demo_chatroom_roomId', DEMO_APP_CONFIG.chatroomId, (value) => {
+			if (roomId.value.length == 0) roomId.value = value
+		})
+		loadStoredString('demo_chatroom_roomNick', DEMO_APP_CONFIG.chatroomNick, (value) => {
+			if (roomNick.value.length == 0) roomNick.value = value
+		})
+	})
+	// #endif
 
 	const handleInit = () => {
 		if (appKey.value.length == 0) {
@@ -169,6 +196,20 @@
 		clientInstanceId.value = -1
 		initResult.value = '已重置聊天室客户端，SDK 初始化状态保留。'
 		enterResult.value = '未调用。'
+	}
+
+	const handleClearStored = () => {
+		removeStoredString('demo_appkey')
+		removeStoredString('demo_accountId')
+		removeStoredString('demo_token')
+		removeStoredString('demo_chatroom_roomId')
+		removeStoredString('demo_chatroom_roomNick')
+		appKey.value = DEMO_APP_CONFIG.appKey
+		accountId.value = DEMO_APP_CONFIG.accountId
+		token.value = DEMO_APP_CONFIG.token
+		roomId.value = DEMO_APP_CONFIG.chatroomId
+		roomNick.value = DEMO_APP_CONFIG.chatroomNick
+		uni.showToast({ title: '已清空本地填写', icon: 'success' })
 	}
 
 	const handleEnter = () => {
