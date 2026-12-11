@@ -1,0 +1,15 @@
+export function toastSuccess(label : string) : void {
+	uni.showToast({ title: label + ' 成功', icon: 'none' })
+}
+
+export function toastFailure(label : string, code : any) : void {
+	let codeText = '-1'
+	if (code != null) {
+		codeText = code.toString()
+	}
+	uni.showToast({ title: label + ' 失败：' + codeText, icon: 'none', duration: 3000 })
+}
+
+export function toastException(label : string) : void {
+	uni.showToast({ title: label + ' 异常', icon: 'none', duration: 3000 })
+}

@@ -1,0 +1,92 @@
+import {
+	V2NIMChatroomClient,
+	V2NIMChatroomQueueService,
+	V2NIMChatroomService
+} from '@/uni_modules/nim-uts-sdk'
+
+// Keeps the entered chatroom client alive while the demo navigates between
+// the message, member and queue pages. No credentials are stored here.
+let currentClient : V2NIMChatroomClient | null = null
+let currentService : V2NIMChatroomService | null = null
+let currentQueueService : V2NIMChatroomQueueService | null = null
+let entered = false
+let currentRoomId = ''
+let currentAccountId = ''
+let currentRoomNick = ''
+let currentRoomAvatar = ''
+
+export function ensureChatroomClient() : V2NIMChatroomClient {
+	if (currentClient == null) {
+		const client = V2NIMChatroomClient.newInstance()
+		currentClient = client
+		currentService = client.getChatroomService()
+		currentQueueService = client.getChatroomQueueService()
+	}
+	return currentClient!
+}
+
+export function getChatroomClient() : V2NIMChatroomClient | null {
+	return currentClient
+}
+
+export function getChatroomService() : V2NIMChatroomService | null {
+	if (currentClient != null && currentService == null) {
+		const client = currentClient!
+		currentService = client.getChatroomService()
+	}
+	return currentService
+}
+
+export function getChatroomQueueService() : V2NIMChatroomQueueService | null {
+	if (currentClient != null && currentQueueService == null) {
+		const client = currentClient!
+		currentQueueService = client.getChatroomQueueService()
+	}
+	return currentQueueService
+}
+
+export function isChatroomEntered() : boolean {
+	return entered
+}
+
+export function getCurrentRoomId() : string {
+	return currentRoomId
+}
+
+export function getCurrentAccountId() : string {
+	return currentAccountId
+}
+
+export function getCurrentRoomNick() : string {
+	return currentRoomNick
+}
+
+export function getCurrentRoomAvatar() : string {
+	return currentRoomAvatar
+}
+
+export function markChatroomEntered(roomId : string, accountId : string, roomNick : string, roomAvatar : string) {
+	entered = true
+	currentRoomId = roomId
+	currentAccountId = accountId
+	currentRoomNick = roomNick
+	currentRoomAvatar = roomAvatar
+}
+
+export function markChatroomExited() {
+	entered = false
+}
+
+export function resetChatroomSession() {
+	if (currentClient != null) {
+		currentClient!.exit()
+	}
+	currentClient = null
+	currentService = null
+	currentQueueService = null
+	entered = false
+	currentRoomId = ''
+	currentAccountId = ''
+	currentRoomNick = ''
+	currentRoomAvatar = ''
+}

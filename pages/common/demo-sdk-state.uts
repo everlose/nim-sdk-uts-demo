@@ -1,0 +1,16 @@
+// The native SDK keeps one global initialization per process. IM and
+// Chatroom share the same appKey, so remember which appKey was initialized to
+// avoid calling init twice when switching between the two entries.
+let initializedAppKey = ''
+
+export function markDemoSdkInitialized(appKey : string) {
+  initializedAppKey = appKey
+}
+
+export function isDemoSdkInitialized(appKey : string) : boolean {
+  return appKey.length > 0 && initializedAppKey === appKey
+}
+
+export function getDemoSdkAppKey() : string {
+  return initializedAppKey
+}

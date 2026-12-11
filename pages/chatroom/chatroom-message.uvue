@@ -1,0 +1,705 @@
+<template>
+  <scroll-view class="page" :scroll-y="true">
+    <view class="content">
+      <view class="header">
+        <text class="title">Chatroom 收发消息</text>
+        <text class="subtitle">文本 / 图片 / 音频 / 视频消息、历史查询和事件监听</text>
+      </view>
+
+      <view class="panel">
+        <text class="section-title">当前状态</text>
+        <text class="result-line">账号：{{ currentAccount }}</text>
+        <text class="result-line">登录状态：{{ ready ? '已进入聊天室' : '未进入聊天室' }}</text>
+        <button class="button" :disabled="ready" type="primary" @tap="openLogin">去登录</button>
+      </view>
+
+      <view class="panel">
+        <text class="section-title">客户端事件（自动监听）</text>
+        <text class="hint-text">onChatroomStatus / onChatroomEntered / onChatroomExited / onChatroomKicked</text>
+        <text class="result-text">{{ clientEventLog.length == 0 ? '还没有收到客户端事件。' : clientEventLog }}</text>
+      </view>
+
+      <view class="panel">
+        <text class="section-title">发送文本消息</text>
+        <text class="field-label">text</text>
+        <textarea class="field-textarea" v-model="messageText" placeholder="输入要发送的文本" />
+        <button class="button" type="primary" :disabled="sending || !ready" @tap="handleSend">发送</button>
+        <text class="result-text">{{ sendResult }}</text>
+      </view>
+
+      <view class="panel">
+        <text class="section-title">发送图片消息</text>
+        <text class="hint-text">选择本地图片，通过 createImageMessage 创建并发送。</text>
+        <button class="button" type="primary" :disabled="sending || !ready" @tap="handleChooseImage">选择并发送图片</button>
+        <text class="result-text">{{ imageSendResult }}</text>
+      </view>
+
+      <view class="panel">
+        <text class="section-title">发送音频消息</text>
+        <text class="hint-text">填写设备本地音频路径，通过 createAudioMessage 创建后发送。</text>
+        <text class="field-label">audioPath</text>
+        <input class="field-input" v-model="audioPath" placeholder="/path/to/audio.m4a" />
+        <text class="field-label">name / duration（秒）</text>
+        <input class="field-input" v-model="audioName" placeholder="audio.m4a" />
+        <input class="field-input" v-model="audioDurationText" placeholder="10" />
+        <button class="button" type="primary" :disabled="sending || !ready" @tap="handleSendAudio">发送音频</button>
+        <text class="result-text">{{ audioSendResult }}</text>
+      </view>
+
+      <view class="panel">
+        <text class="section-title">发送视频消息</text>
+        <text class="hint-text">填写设备本地视频路径，通过 createVideoMessage 创建后发送。</text>
+        <text class="field-label">videoPath</text>
+        <input class="field-input" v-model="videoPath" placeholder="/path/to/video.mp4" />
+        <text class="field-label">name / duration / width / height</text>
+        <input class="field-input" v-model="videoName" placeholder="video.mp4" />
+        <input class="field-input" v-model="videoDurationText" placeholder="10" />
+        <input class="field-input" v-model="videoWidthText" placeholder="0" />
+        <input class="field-input" v-model="videoHeightText" placeholder="0" />
+        <button class="button" type="primary" :disabled="sending || !ready" @tap="handleSendVideo">发送视频</button>
+        <text class="result-text">{{ videoSendResult }}</text>
+      </view>
+
+      <view class="panel">
+        <text class="section-title">收到的消息（{{ receivedCount }}）</text>
+        <text v-if="messageLog.length > 0" class="message-log">{{ messageLog }}</text>
+        <text v-else class="result-text">还没有收到消息。</text>
+      </view>
+
+      <view class="panel">
+        <text class="section-title">聊天室消息查询</text>
+        <text class="hint-text">getMessageList / getMessageListByTag</text>
+
+        <text class="field-label">limit / beginTime（0 表示不传）</text>
+        <input class="field-input" v-model="queryLimitText" placeholder="20" />
+        <input class="field-input" v-model="queryBeginTimeText" placeholder="0" />
+        <text class="field-label">direction（1 升序 / 0 降序）</text>
+        <input class="field-input" v-model="queryDirectionText" placeholder="1" />
+        <button class="button" :disabled="queryRunning || !ready" @tap="queryMessages">查询消息</button>
+
+        <text class="field-label">tags，逗号分隔</text>
+        <input class="field-input" v-model="queryTagsText" placeholder="tagA,tagB" />
+        <text class="field-label">limit / beginTime / endTime（0 表示不传）</text>
+        <input class="field-input" v-model="queryTagLimitText" placeholder="20" />
+        <input class="field-input" v-model="queryTagBeginTimeText" placeholder="0" />
+        <input class="field-input" v-model="queryTagEndTimeText" placeholder="0" />
+        <button class="button" :disabled="queryRunning || !ready" @tap="queryMessagesByTag">按标签查询</button>
+
+        <text class="result-text">{{ queryResultText }}</text>
+        <text v-if="queryMessageSummary.length > 0" class="message-log">{{ queryMessageSummary }}</text>
+      </view>
+    </view>
+  </scroll-view>
+</template>
+
+<script setup lang="uts">
+import {
+  NIMResult,
+  V2NIMChatroomMessage,
+  V2NIMChatroomMessageCreator,
+  V2NIMChatroomMessageListOption,
+  V2NIMChatroomTagMessageOption,
+  V2NIMChatroomClientListener,
+  V2NIMChatroomListener,
+  V2NIMError,
+  V2NIMSendChatroomMessageResult
+} from '@/uni_modules/nim-uts-sdk'
+import {
+  getChatroomClient,
+  getChatroomService,
+  getCurrentAccountId,
+  isChatroomEntered
+} from '@/pages/common/chatroom-session.uts'
+import { toastException, toastFailure, toastSuccess } from '@/pages/common/chatroom-toast.uts'
+
+const currentAccount = ref(getCurrentAccountId())
+const ready = ref(isChatroomEntered())
+const sending = ref(false)
+const messageText = ref('hello chatroom')
+const sendResult = ref('未调用。')
+const imageSendResult = ref('未选择图片。')
+const audioPath = ref('')
+const audioName = ref('audio.m4a')
+const audioDurationText = ref('10')
+const audioSendResult = ref('未调用。')
+const videoPath = ref('')
+const videoName = ref('video.mp4')
+const videoDurationText = ref('10')
+const videoWidthText = ref('0')
+const videoHeightText = ref('0')
+const videoSendResult = ref('未调用。')
+const clientEventLog = ref('')
+let clientEventCount = 0
+const messageLog = ref('')
+const receivedCount = ref(0)
+
+const queryRunning = ref(false)
+const queryLimitText = ref('20')
+const queryBeginTimeText = ref('0')
+const queryDirectionText = ref('1')
+const queryTagsText = ref('tagA')
+const queryTagLimitText = ref('20')
+const queryTagBeginTimeText = ref('0')
+const queryTagEndTimeText = ref('0')
+const queryResultText = ref('未调用。')
+const queryMessageSummary = ref('')
+
+let messageListener: V2NIMChatroomListener | null = null
+let clientListener: V2NIMChatroomClientListener | null = null
+const MESSAGE_LISTENER_ID = 'chatroom-message-listener-' + Date.now().toString()
+const CLIENT_LISTENER_ID = 'chatroom-client-listener-' + Date.now().toString()
+
+function appendMessage(message: V2NIMChatroomMessage) {
+  if (message == null) {
+    return
+  }
+  let sender = ''
+  if (message.senderId != null) {
+    sender = message.senderId as string
+  }
+  let text = ''
+  if (message.text != null) {
+    text = message.text as string
+  }
+  if (text.length == 0) {
+    if (message.messageType == 1) {
+      text = '[图片消息]'
+    } else if (message.messageType == 2) {
+      text = '[音频消息]'
+    } else if (message.messageType == 3) {
+      text = '[视频消息]'
+    } else if (message.messageType == 6) {
+      text = '[文件消息]'
+    } else {
+      text = '[非文本消息]'
+    }
+  }
+  const line = '[' + sender + '] ' + text
+  if (messageLog.value.length > 0) {
+    messageLog.value = messageLog.value + '\n' + line
+  } else {
+    messageLog.value = line
+  }
+  receivedCount.value = receivedCount.value + 1
+}
+
+function registerListener() {
+  const service = getChatroomService()
+  if (service == null || messageListener != null) {
+    return
+  }
+  messageListener = {
+    onReceiveMessages: (messages: V2NIMChatroomMessage[]) => {
+      if (messages == null) {
+        return
+      }
+      for (let i = 0; i < messages.length; i++) {
+        appendMessage(messages[i])
+      }
+    },
+    onSendMessage: (message: V2NIMChatroomMessage) => {
+      appendMessage(message)
+      console.log('[chatroom-message] onSendMessage: ' + message.messageClientId)
+    }
+  }
+  service.addChatroomListener(messageListener!, MESSAGE_LISTENER_ID)
+}
+
+function removeListener() {
+  const service = getChatroomService()
+  if (service != null && messageListener != null) {
+    service.removeChatroomListener(messageListener, MESSAGE_LISTENER_ID)
+  }
+  messageListener = null
+}
+
+function appendClientEvent(event: string, data: any) {
+  clientEventCount = clientEventCount + 1
+  const line = '[' + clientEventCount.toString() + '] ' + event + ': ' + JSON.stringify(data)
+  clientEventLog.value = clientEventLog.value.length == 0 ? line : clientEventLog.value + '\n' + line
+  console.log('[chatroom-client] ' + line)
+}
+
+function registerClientListener() {
+  const client = getChatroomClient()
+  if (client == null || clientListener != null) {
+    return
+  }
+  clientListener = {
+    onChatroomStatus: (status: any, error: V2NIMError | null) => appendClientEvent('onChatroomStatus', { status: status, error: error }),
+    onChatroomEntered: () => appendClientEvent('onChatroomEntered', null),
+    onChatroomExited: (error: V2NIMError | null) => appendClientEvent('onChatroomExited', error),
+    onChatroomKicked: (kickedInfo: any) => appendClientEvent('onChatroomKicked', kickedInfo)
+  }
+  client.addChatroomClientListener(clientListener!, CLIENT_LISTENER_ID)
+  appendClientEvent('listener', 'registered')
+}
+
+function removeClientListener() {
+  const client = getChatroomClient()
+  if (client != null && clientListener != null) {
+    client.removeChatroomClientListener(clientListener!, CLIENT_LISTENER_ID)
+  }
+  clientListener = null
+}
+
+function refreshState() {
+  ready.value = isChatroomEntered()
+  currentAccount.value = getCurrentAccountId()
+  if (ready.value) {
+    registerListener()
+    registerClientListener()
+  } else {
+    removeListener()
+    removeClientListener()
+  }
+}
+
+function queryNumberOr(text: string, fallback: number): number {
+  const value = parseInt(text)
+  return isNaN(value) ? fallback : value
+}
+
+function queryDirectionValue(text: string): number {
+  return text == '1' ? 1 : 0
+}
+
+function queryCsvValues(text: string): string[] {
+  const result: string[] = []
+  const parts = text.split(',')
+  for (let i = 0; i < parts.length; i++) {
+    const value = parts[i].trim()
+    if (value.length > 0) {
+      result.push(value)
+    }
+  }
+  return result
+}
+
+function summarizeQueryMessages(messages: V2NIMChatroomMessage[]): string {
+  let summary = ''
+  for (let i = 0; i < messages.length; i++) {
+    const message = messages[i]
+    let text = ''
+    if (message.text != null) {
+      text = message.text
+    }
+    if (text.length == 0) {
+      text = '[非文本消息]'
+    }
+    let sender = ''
+    if (message.senderId != null) {
+      sender = message.senderId
+    }
+    let clientId = ''
+    if (message.messageClientId != null) {
+      clientId = message.messageClientId
+    }
+    summary = summary + '[' + message.messageType.toString() + '] ' + sender + ' ' + clientId + ' ' + text + '\n'
+  }
+  return summary
+}
+
+function callQuery(label: string, task: Promise<NIMResult<V2NIMChatroomMessage[]>>) {
+  queryRunning.value = true
+  queryResultText.value = label + ' 调用中...'
+  task.then((res: NIMResult<V2NIMChatroomMessage[]>) => {
+    queryRunning.value = false
+    queryResultText.value = label + '\n' + JSON.stringify(res)
+    if (res.code == 200 && res.data != null) {
+      queryMessageSummary.value = summarizeQueryMessages(res.data!)
+      toastSuccess(label)
+    } else {
+      queryMessageSummary.value = ''
+      toastFailure(label, res.code)
+    }
+  }).catch((error: any) => {
+    queryRunning.value = false
+    queryResultText.value = label + ' 异常：' + error
+    queryMessageSummary.value = ''
+    toastException(label)
+  })
+}
+
+function queryMessages() {
+  const service = getChatroomService()
+  if (service == null) {
+    queryResultText.value = '聊天室 service 未初始化。'
+    toastFailure('查询消息', -1)
+    return
+  }
+  const option: V2NIMChatroomMessageListOption = {
+    limit: queryNumberOr(queryLimitText.value, 20),
+    direction: queryDirectionValue(queryDirectionText.value) as any
+  }
+  const beginTime = queryNumberOr(queryBeginTimeText.value, 0)
+  if (beginTime > 0) {
+    option.beginTime = beginTime
+  }
+  callQuery('getMessageList', service.getMessageList(option))
+}
+
+function queryMessagesByTag() {
+  const service = getChatroomService()
+  if (service == null) {
+    queryResultText.value = '聊天室 service 未初始化。'
+    toastFailure('查询消息', -1)
+    return
+  }
+  const tags = queryCsvValues(queryTagsText.value)
+  if (tags.length == 0) {
+    queryResultText.value = '请输入至少一个 tag。'
+    uni.showToast({ title: '请输入至少一个 tag', icon: 'none' })
+    return
+  }
+  const option: V2NIMChatroomTagMessageOption = {
+    tags: tags,
+    limit: queryNumberOr(queryTagLimitText.value, 20),
+    direction: queryDirectionValue('1') as any
+  }
+  const beginTime = queryNumberOr(queryTagBeginTimeText.value, 0)
+  if (beginTime > 0) {
+    option.beginTime = beginTime
+  }
+  const endTime = queryNumberOr(queryTagEndTimeText.value, 0)
+  if (endTime > 0) {
+    option.endTime = endTime
+  }
+  callQuery('getMessageListByTag', service.getMessageListByTag(option))
+}
+
+function handleSend() {
+  if (sending.value) {
+    return
+  }
+  if (!isChatroomEntered()) {
+    sendResult.value = '请先进入聊天室。'
+    return
+  }
+  const text = messageText.value
+  if (text.length == 0) {
+    sendResult.value = '请输入消息内容。'
+    return
+  }
+  const service = getChatroomService()
+  if (service == null) {
+    sendResult.value = '聊天室 service 未初始化。'
+    toastFailure('发送消息', -1)
+    return
+  }
+  const creator = new V2NIMChatroomMessageCreator()
+  const message = creator.createTextMessage(text)
+  if (message == null) {
+    sendResult.value = 'createTextMessage 返回 null。'
+    toastFailure('创建文本消息', -1)
+    return
+  }
+  sending.value = true
+  sendResult.value = '发送中...'
+  service.sendMessage(message, null, null).then((res: NIMResult<V2NIMSendChatroomMessageResult>) => {
+    sending.value = false
+    sendResult.value = JSON.stringify(res)
+    if (res.code == 200) {
+      const sent = res.data == null ? null : res.data.message
+      if (sent != null) {
+        sendResult.value = '发送成功，messageClientId：' + sent.messageClientId
+      }
+      messageText.value = ''
+      toastSuccess('发送消息')
+    } else {
+      toastFailure('发送消息', res.code)
+    }
+  }).catch((error: any) => {
+    sending.value = false
+    sendResult.value = '发送异常：' + error
+    toastException('发送消息')
+  })
+}
+
+function fileNameFromPath(path: string): string {
+  let result = path
+  const slashIndex = result.lastIndexOf('/')
+  if (slashIndex >= 0) {
+    result = result.substring(slashIndex + 1)
+  }
+  const backslashIndex = result.lastIndexOf('\\')
+  if (backslashIndex >= 0) {
+    result = result.substring(backslashIndex + 1)
+  }
+  return result
+}
+
+function handleChooseImage() {
+  if (sending.value) {
+    return
+  }
+  if (!isChatroomEntered()) {
+    imageSendResult.value = '请先进入聊天室。'
+    return
+  }
+  uni.chooseImage({
+    count: 1,
+    success: (res) => {
+      let path = ''
+      if (res.tempFilePaths != null && res.tempFilePaths.length > 0) {
+        path = res.tempFilePaths[0]
+      }
+      let name = ''
+      if (res.tempFiles != null && res.tempFiles.length > 0) {
+        const file = res.tempFiles[0]
+        if (path.length == 0) {
+          path = file.path
+        }
+        if (file.name != null) {
+          name = file.name!
+        }
+      }
+      if (path.length == 0) {
+        imageSendResult.value = '未选择图片，或 chooseImage 没有返回路径。'
+        return
+      }
+      if (name.length == 0) {
+        name = fileNameFromPath(path)
+      }
+      console.log('[chatroom-image] chooseImage path=' + path + ', name=' + name)
+      imageSendResult.value = '已选择：' + name + '\n路径：' + path
+      sendImageMessage(path, name)
+    },
+    fail: (err) => {
+      imageSendResult.value = 'chooseImage:fail ' + JSON.stringify(err)
+    }
+  })
+}
+
+function sendImageMessage(path: string, name: string) {
+  const service = getChatroomService()
+  if (service == null) {
+    imageSendResult.value = '聊天室 service 未初始化。'
+    toastFailure('发送图片', -1)
+    return
+  }
+  const creator = new V2NIMChatroomMessageCreator()
+  const message = creator.createImageMessage(path, name, 'nim_default_im', 0, 0)
+  if (message == null) {
+    imageSendResult.value = 'createImageMessage 返回 null，请确认图片路径存在且可读。'
+    toastFailure('创建图片消息', -1)
+    return
+  }
+  sending.value = true
+  imageSendResult.value = '图片发送中...'
+  service.sendMessage(message, null, null).then((res: NIMResult<V2NIMSendChatroomMessageResult>) => {
+    sending.value = false
+    if (res.code == 200) {
+      const sent = res.data == null ? null : res.data.message
+      if (sent != null) {
+        imageSendResult.value = '图片发送成功，messageClientId：' + sent.messageClientId
+      } else {
+        imageSendResult.value = '图片发送成功。'
+      }
+      toastSuccess('发送图片')
+    } else {
+      imageSendResult.value = '图片发送失败：' + JSON.stringify(res)
+      toastFailure('发送图片', res.code)
+    }
+  }).catch((error: any) => {
+    sending.value = false
+    imageSendResult.value = '图片发送异常：' + error
+    toastException('发送图片')
+  })
+}
+
+function numberOr(text: string, fallback: number): number {
+  const value = parseInt(text)
+  return isNaN(value) ? fallback : value
+}
+
+function handleSendAudio() {
+  if (sending.value) {
+    return
+  }
+  if (!isChatroomEntered()) {
+    audioSendResult.value = '请先进入聊天室。'
+    return
+  }
+  if (audioPath.value.length == 0) {
+    audioSendResult.value = '请输入本地音频路径。'
+    return
+  }
+  const service = getChatroomService()
+  if (service == null) {
+    audioSendResult.value = '聊天室 service 未初始化。'
+    toastFailure('发送音频', -1)
+    return
+  }
+  const creator = new V2NIMChatroomMessageCreator()
+  const duration = numberOr(audioDurationText.value, 0)
+  const message = creator.createAudioMessage(audioPath.value, audioName.value, 'nim_default_im', duration > 0 ? duration : null)
+  if (message == null) {
+    audioSendResult.value = 'createAudioMessage 返回 null，请确认音频路径存在且可读。'
+    toastFailure('创建音频消息', -1)
+    return
+  }
+  sending.value = true
+  audioSendResult.value = '音频发送中...'
+  service.sendMessage(message, null, null).then((res: NIMResult<V2NIMSendChatroomMessageResult>) => {
+    sending.value = false
+    if (res.code == 200) {
+      const sent = res.data == null ? null : res.data.message
+      audioSendResult.value = sent == null ? '音频发送成功。' : '音频发送成功，messageClientId：' + sent.messageClientId
+      toastSuccess('发送音频')
+    } else {
+      audioSendResult.value = '音频发送失败：' + JSON.stringify(res)
+      toastFailure('发送音频', res.code)
+    }
+  }).catch((error: any) => {
+    sending.value = false
+    audioSendResult.value = '音频发送异常：' + error
+    toastException('发送音频')
+  })
+}
+
+function handleSendVideo() {
+  if (sending.value) {
+    return
+  }
+  if (!isChatroomEntered()) {
+    videoSendResult.value = '请先进入聊天室。'
+    return
+  }
+  if (videoPath.value.length == 0) {
+    videoSendResult.value = '请输入本地视频路径。'
+    return
+  }
+  const service = getChatroomService()
+  if (service == null) {
+    videoSendResult.value = '聊天室 service 未初始化。'
+    toastFailure('发送视频', -1)
+    return
+  }
+  const creator = new V2NIMChatroomMessageCreator()
+  const duration = numberOr(videoDurationText.value, 0)
+  const width = numberOr(videoWidthText.value, 0)
+  const height = numberOr(videoHeightText.value, 0)
+  const message = creator.createVideoMessage(videoPath.value, videoName.value, 'nim_default_im', duration > 0 ? duration : null, width > 0 ? width : null, height > 0 ? height : null)
+  if (message == null) {
+    videoSendResult.value = 'createVideoMessage 返回 null，请确认视频路径存在且可读。'
+    toastFailure('创建视频消息', -1)
+    return
+  }
+  sending.value = true
+  videoSendResult.value = '视频发送中...'
+  service.sendMessage(message, null, null).then((res: NIMResult<V2NIMSendChatroomMessageResult>) => {
+    sending.value = false
+    if (res.code == 200) {
+      const sent = res.data == null ? null : res.data.message
+      videoSendResult.value = sent == null ? '视频发送成功。' : '视频发送成功，messageClientId：' + sent.messageClientId
+      toastSuccess('发送视频')
+    } else {
+      videoSendResult.value = '视频发送失败：' + JSON.stringify(res)
+      toastFailure('发送视频', res.code)
+    }
+  }).catch((error: any) => {
+    sending.value = false
+    videoSendResult.value = '视频发送异常：' + error
+    toastException('发送视频')
+  })
+}
+
+function openLogin() {
+  uni.navigateTo({
+    url: '/pages/chatroom/chatroom-init'
+  })
+}
+
+refreshState()
+
+onShow(() => {
+  refreshState()
+})
+
+onUnload(() => {
+  removeListener()
+  removeClientListener()
+})
+</script>
+
+<style>
+.page {
+  flex: 1;
+  height: 100%;
+  background-color: #f5f7fa;
+}
+
+.content {
+  padding: 24px;
+  padding-bottom: 72px;
+}
+
+.header {
+  margin-bottom: 18px;
+}
+
+.title {
+  color: #111827;
+  font-size: 26px;
+  font-weight: 700;
+}
+
+.subtitle,
+.result-line,
+.result-text,
+.hint-text {
+  margin-top: 8px;
+  color: #4b5563;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.panel {
+  padding: 16px;
+  border-radius: 8px;
+  background-color: #ffffff;
+  margin-bottom: 14px;
+}
+
+.section-title {
+  color: #111827;
+  font-size: 16px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.field-label {
+  margin-top: 12px;
+  color: #111827;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.field-input,
+.field-textarea {
+  margin-top: 6px;
+  padding: 10px;
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  background-color: #ffffff;
+}
+
+.field-textarea {
+  height: 96px;
+}
+
+.message-log {
+  margin-top: 8px;
+  padding: 10px;
+  border-radius: 6px;
+  background-color: #f3f4f6;
+  color: #111827;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.button {
+  margin-top: 12px;
+}
+</style>

@@ -7,6 +7,36 @@
 			}
 		},
 		{
+			"path": "pages/im/im-init",
+			"style": {
+				"navigationBarTitleText": "IM Demo"
+			}
+		},
+		{
+			"path": "pages/chatroom/chatroom-init",
+			"style": {
+				"navigationBarTitleText": "Chatroom Demo"
+			}
+		},
+		{
+			"path": "pages/chatroom/chatroom-message",
+			"style": {
+				"navigationBarTitleText": "Chatroom 消息"
+			}
+		},
+		{
+			"path": "pages/chatroom/chatroom-member",
+			"style": {
+				"navigationBarTitleText": "Chatroom 成员"
+			}
+		},
+		{
+			"path": "pages/chatroom/chatroom-queue",
+			"style": {
+				"navigationBarTitleText": "Chatroom 队列"
+			}
+		},
+		{
 			"path": "pages/user/user",
 			"style": {
 				"navigationBarTitleText": "用户"

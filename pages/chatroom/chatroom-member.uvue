@@ -1,0 +1,440 @@
+<template>
+  <scroll-view class="page" :scroll-y="true">
+    <view class="content">
+      <view class="header">
+        <text class="title">Chatroom 成员管理</text>
+        <text class="subtitle">成员查询 / 角色 / 禁言 / 踢人 / 标签</text>
+      </view>
+
+      <view class="panel">
+        <text class="result-line">账号：{{ currentAccount }}</text>
+        <text class="result-line">状态：{{ ready ? '已进入聊天室' : '未进入聊天室' }}</text>
+      </view>
+
+      <view class="panel">
+        <text class="section-title">模块事件（自动监听）</text>
+        <text class="hint-text">onChatroomMemberEnter / onChatroomMemberExit / onChatroomMemberRoleUpdated / onChatroomMemberInfoUpdated / onChatroomTagsUpdated / onChatroomInfoUpdated / onChatroomChatBannedUpdated / onSelfChatBannedUpdated / onSelfTempChatBannedUpdated</text>
+        <text class="result-text">{{ eventLog.length == 0 ? '还没有收到事件。' : eventLog }}</text>
+      </view>
+
+      <view class="panel">
+        <text class="field-label">targetAccountId</text>
+        <input class="field-input" v-model="accountId" placeholder="目标账号" />
+        <text class="field-label">role（0 普通 / 1 创建者 / 2 管理员 / 3 游客 / 4 匿名 / 5 虚拟）</text>
+        <input class="field-input" v-model="roleText" placeholder="0" />
+        <text class="field-label">memberLevel</text>
+        <input class="field-input" v-model="memberLevelText" placeholder="0" />
+        <text class="field-label">notificationExtension</text>
+        <input class="field-input" v-model="notificationExtension" placeholder="可空" />
+        <text class="field-label">blocked / chatBanned（true/false）</text>
+        <input class="field-input" v-model="blockedText" placeholder="true" />
+        <input class="field-input" v-model="chatBannedText" placeholder="true" />
+        <text class="field-label">临时禁言 duration（秒） / notificationEnabled</text>
+        <input class="field-input" v-model="durationText" placeholder="60" />
+        <input class="field-input" v-model="bannedNotificationEnabled" placeholder="true" />
+        <button class="button" type="primary" :disabled="running || !ready" @tap="updateMemberRole">updateMemberRole</button>
+        <button class="button" :disabled="running || !ready" @tap="setBlocked">setMemberBlockedStatus</button>
+        <button class="button" :disabled="running || !ready" @tap="setChatBanned">setMemberChatBannedStatus</button>
+        <button class="button" :disabled="running || !ready" @tap="setTempChatBanned">setMemberTempChatBanned</button>
+        <button class="button" :disabled="running || !ready" @tap="kickMember">kickMember</button>
+      </view>
+
+      <view class="panel">
+        <text class="section-title">成员查询</text>
+        <text class="field-label">limit</text>
+        <input class="field-input" v-model="limitText" placeholder="20" />
+        <text class="field-label">pageToken</text>
+        <input class="field-input" v-model="pageToken" placeholder="可空" />
+        <text class="field-label">onlyOnline / onlyBlocked / onlyChatBanned（true/false）</text>
+        <input class="field-input" v-model="onlyOnlineText" placeholder="true" />
+        <input class="field-input" v-model="onlyBlockedText" placeholder="false" />
+        <input class="field-input" v-model="onlyChatBannedText" placeholder="false" />
+        <button class="button" :disabled="running || !ready" @tap="queryMembers">getMemberListByOption</button>
+        <text class="field-label">accountIds，逗号分隔</text>
+        <input class="field-input" v-model="accountIdsText" placeholder="accountA,accountB" />
+        <button class="button" :disabled="running || !ready" @tap="queryMembersByIds">getMemberByIds</button>
+      </view>
+
+      <view class="panel">
+        <text class="section-title">按标签 / 标签禁言</text>
+        <text class="field-label">tag</text>
+        <input class="field-input" v-model="tag" placeholder="tagA" />
+        <text class="field-label">tagLimit / tagPageToken</text>
+        <input class="field-input" v-model="tagLimitText" placeholder="20" />
+        <input class="field-input" v-model="tagPageToken" placeholder="可空" />
+        <text class="field-label">notifyTargetTags / duration</text>
+        <input class="field-input" v-model="notifyTargetTags" placeholder="tagA" />
+        <input class="field-input" v-model="tagDurationText" placeholder="60" />
+        <button class="button" :disabled="running || !ready" @tap="queryMembersByTag">getMemberListByTag</button>
+        <button class="button" :disabled="running || !ready" @tap="queryMemberCountByTag">getMemberCountByTag</button>
+        <button class="button" :disabled="running || !ready" @tap="setTempChatBannedByTag">setTempChatBannedByTag</button>
+      </view>
+
+      <view class="panel">
+        <text class="section-title">updateSelfMemberInfo</text>
+        <text class="field-label">roomNick / roomAvatar</text>
+        <input class="field-input" v-model="selfRoomNick" placeholder="当前昵称" />
+        <input class="field-input" v-model="selfRoomAvatar" placeholder="头像 URL，可空" />
+        <text class="field-label">serverExtension / notificationEnabled / persistence（true/false）</text>
+        <input class="field-input" v-model="selfServerExtension" placeholder="可空" />
+        <input class="field-input" v-model="selfNotificationEnabled" placeholder="true" />
+        <input class="field-input" v-model="selfPersistence" placeholder="true" />
+        <button class="button" :disabled="running || !ready" @tap="updateSelfInfo">更新自己的成员信息</button>
+      </view>
+
+      <view class="panel">
+        <text class="section-title">调用结果</text>
+        <text class="result-text">{{ resultText }}</text>
+      </view>
+    </view>
+  </scroll-view>
+</template>
+
+<script setup lang="uts">
+import {
+  V2NIMChatroomMember,
+  V2NIMChatroomMemberQueryOption,
+  V2NIMChatroomMemberRoleUpdateParams,
+  V2NIMChatroomListener,
+  V2NIMChatroomSelfMemberUpdateParams,
+  V2NIMChatroomTagMemberOption,
+  V2NIMChatroomTagTempChatBannedParams
+} from '@/uni_modules/nim-uts-sdk'
+import {
+  getChatroomService,
+  getCurrentAccountId,
+  getCurrentRoomNick,
+  isChatroomEntered
+} from '@/pages/common/chatroom-session.uts'
+import { toastException, toastFailure, toastSuccess } from '@/pages/common/chatroom-toast.uts'
+
+const currentAccount = ref(getCurrentAccountId())
+const ready = ref(isChatroomEntered())
+const running = ref(false)
+const resultText = ref('未调用。')
+
+const accountId = ref(getCurrentAccountId())
+const roleText = ref('0')
+const memberLevelText = ref('0')
+const notificationExtension = ref('')
+const blockedText = ref('true')
+const chatBannedText = ref('true')
+const durationText = ref('60')
+const bannedNotificationEnabled = ref('true')
+
+const limitText = ref('20')
+const pageToken = ref('')
+const onlyOnlineText = ref('true')
+const onlyBlockedText = ref('false')
+const onlyChatBannedText = ref('false')
+const accountIdsText = ref(getCurrentAccountId())
+
+const tag = ref('tagA')
+const tagLimitText = ref('20')
+const tagPageToken = ref('')
+const notifyTargetTags = ref('tagA')
+const tagDurationText = ref('60')
+
+const selfRoomNick = ref(getCurrentRoomNick())
+const selfRoomAvatar = ref('')
+const selfServerExtension = ref('')
+const selfNotificationEnabled = ref('true')
+const selfPersistence = ref('true')
+const eventLog = ref('')
+let eventCount = 0
+let moduleListener: V2NIMChatroomListener | null = null
+const MODULE_LISTENER_ID = 'chatroom-member-listener-' + Date.now().toString()
+
+function appendEvent(event: string, data: any) {
+  eventCount = eventCount + 1
+  const line = '[' + eventCount.toString() + '] ' + event + ': ' + JSON.stringify(data)
+  eventLog.value = eventLog.value.length == 0 ? line : eventLog.value + '\n' + line
+  console.log('[chatroom-member] ' + line)
+}
+
+function registerModuleListener() {
+  const service = getChatroomService()
+  if (service == null || moduleListener != null) {
+    return
+  }
+  const listener: V2NIMChatroomListener = {
+    onChatroomMemberEnter: (member: V2NIMChatroomMember) => appendEvent('onChatroomMemberEnter', member),
+    onChatroomMemberExit: (accountId: string) => appendEvent('onChatroomMemberExit', accountId),
+    onChatroomMemberRoleUpdated: (previousRole: any, member: V2NIMChatroomMember) => appendEvent('onChatroomMemberRoleUpdated', { previousRole: previousRole, member: member }),
+    onChatroomMemberInfoUpdated: (member: V2NIMChatroomMember) => appendEvent('onChatroomMemberInfoUpdated', member),
+    onChatroomTagsUpdated: (tags: string[]) => appendEvent('onChatroomTagsUpdated', tags),
+    onChatroomInfoUpdated: (chatroom: any) => appendEvent('onChatroomInfoUpdated', chatroom),
+    onChatroomChatBannedUpdated: (chatBanned: boolean) => appendEvent('onChatroomChatBannedUpdated', chatBanned),
+    onSelfChatBannedUpdated: (chatBanned: boolean) => appendEvent('onSelfChatBannedUpdated', chatBanned),
+    onSelfTempChatBannedUpdated: (tempChatBanned: boolean, duration: number) => appendEvent('onSelfTempChatBannedUpdated', { tempChatBanned: tempChatBanned, duration: duration })
+  }
+  moduleListener = listener
+  service.addChatroomListener(listener, MODULE_LISTENER_ID)
+  appendEvent('listener', 'registered')
+}
+
+function removeModuleListener() {
+  const service = getChatroomService()
+  if (service != null && moduleListener != null) {
+    service.removeChatroomListener(moduleListener!, MODULE_LISTENER_ID)
+  }
+  moduleListener = null
+}
+
+function refreshState() {
+  currentAccount.value = getCurrentAccountId()
+  ready.value = isChatroomEntered()
+  if (ready.value) {
+    registerModuleListener()
+  } else {
+    removeModuleListener()
+  }
+}
+
+function boolValue(text: string): boolean {
+  return text == 'true' || text == '1'
+}
+
+function numberOr(text: string, fallback: number): number {
+  const value = parseInt(text)
+  return isNaN(value) ? fallback : value
+}
+
+function nullableText(text: string): string | null {
+  return text.length == 0 ? null : text
+}
+
+function csvValues(text: string): string[] {
+  const result: string[] = []
+  const parts = text.split(',')
+  for (let i = 0; i < parts.length; i++) {
+    const value = parts[i].trim()
+    if (value.length > 0) {
+      result.push(value)
+    }
+  }
+  return result
+}
+
+function roleValue(text: string): number {
+  return numberOr(text, 0)
+}
+
+function call(label: string, task: Promise<any>) {
+  running.value = true
+  resultText.value = label + ' 调用中...'
+  task.then((res: any) => {
+    running.value = false
+    resultText.value = label + '\n' + JSON.stringify(res)
+    if (res.code == 200) {
+      toastSuccess(label)
+    } else {
+      toastFailure(label, res.code)
+    }
+  }).catch((error: any) => {
+    running.value = false
+    resultText.value = label + ' 异常：' + error
+    toastException(label)
+  })
+}
+
+function serviceOrNull(): any | null {
+  const service = getChatroomService()
+  if (service == null) {
+    resultText.value = '聊天室 service 未初始化。'
+    toastFailure('成员接口', -1)
+  }
+  return service
+}
+
+function updateMemberRole() {
+  const service = serviceOrNull()
+  if (service == null) return
+  const params: V2NIMChatroomMemberRoleUpdateParams = {
+    memberRole: roleValue(roleText.value) as any,
+    memberLevel: numberOr(memberLevelText.value, 0)
+  }
+  if (notificationExtension.value.length > 0) {
+    params.notificationExtension = notificationExtension.value
+  }
+  call('updateMemberRole', service.updateMemberRole(accountId.value, params))
+}
+
+function setBlocked() {
+  const service = serviceOrNull()
+  if (service == null) return
+  call('setMemberBlockedStatus', service.setMemberBlockedStatus(accountId.value, boolValue(blockedText.value), nullableText(notificationExtension.value)))
+}
+
+function setChatBanned() {
+  const service = serviceOrNull()
+  if (service == null) return
+  call('setMemberChatBannedStatus', service.setMemberChatBannedStatus(accountId.value, boolValue(chatBannedText.value), nullableText(notificationExtension.value)))
+}
+
+function setTempChatBanned() {
+  const service = serviceOrNull()
+  if (service == null) return
+  call('setMemberTempChatBanned', service.setMemberTempChatBanned(accountId.value, numberOr(durationText.value, 60), boolValue(bannedNotificationEnabled.value), nullableText(notificationExtension.value)))
+}
+
+function kickMember() {
+  const service = serviceOrNull()
+  if (service == null) return
+  call('kickMember', service.kickMember(accountId.value, nullableText(notificationExtension.value)))
+}
+
+function queryMembers() {
+  const service = serviceOrNull()
+  if (service == null) return
+  const option: V2NIMChatroomMemberQueryOption = {
+    limit: numberOr(limitText.value, 20),
+    onlyOnline: boolValue(onlyOnlineText.value),
+    onlyBlocked: boolValue(onlyBlockedText.value),
+    onlyChatBanned: boolValue(onlyChatBannedText.value)
+  }
+  if (pageToken.value.length > 0) {
+    option.pageToken = pageToken.value
+  }
+  call('getMemberListByOption', service.getMemberListByOption(option))
+}
+
+function queryMembersByIds() {
+  const service = serviceOrNull()
+  if (service == null) return
+  const ids = csvValues(accountIdsText.value)
+  if (ids.length == 0) {
+    resultText.value = '请输入至少一个 accountId。'
+    return
+  }
+  call('getMemberByIds', service.getMemberByIds(ids))
+}
+
+function queryMembersByTag() {
+  const service = serviceOrNull()
+  if (service == null) return
+  const option: V2NIMChatroomTagMemberOption = {
+    tag: tag.value,
+    limit: numberOr(tagLimitText.value, 20)
+  }
+  if (tagPageToken.value.length > 0) {
+    option.pageToken = tagPageToken.value
+  }
+  call('getMemberListByTag', service.getMemberListByTag(option))
+}
+
+function queryMemberCountByTag() {
+  const service = serviceOrNull()
+  if (service == null) return
+  call('getMemberCountByTag', service.getMemberCountByTag(tag.value))
+}
+
+function setTempChatBannedByTag() {
+  const service = serviceOrNull()
+  if (service == null) return
+  const params: V2NIMChatroomTagTempChatBannedParams = {
+    targetTag: tag.value,
+    duration: numberOr(tagDurationText.value, 60),
+    notificationEnabled: boolValue(bannedNotificationEnabled.value)
+  }
+  if (notifyTargetTags.value.length > 0) {
+    params.notifyTargetTags = notifyTargetTags.value
+  }
+  if (notificationExtension.value.length > 0) {
+    params.notificationExtension = notificationExtension.value
+  }
+  call('setTempChatBannedByTag', service.setTempChatBannedByTag(params))
+}
+
+function updateSelfInfo() {
+  const service = serviceOrNull()
+  if (service == null) return
+  const params: V2NIMChatroomSelfMemberUpdateParams = {
+    roomNick: selfRoomNick.value,
+    roomAvatar: selfRoomAvatar.value,
+    serverExtension: selfServerExtension.value,
+    notificationEnabled: boolValue(selfNotificationEnabled.value),
+    persistence: boolValue(selfPersistence.value)
+  }
+  if (notificationExtension.value.length > 0) {
+    params.notificationExtension = notificationExtension.value
+  }
+  call('updateSelfMemberInfo', service.updateSelfMemberInfo(params, null))
+}
+
+refreshState()
+
+onShow(() => {
+  refreshState()
+})
+
+onUnload(() => {
+  removeModuleListener()
+})
+</script>
+
+<style>
+.page {
+  flex: 1;
+  height: 100%;
+  background-color: #f5f7fa;
+}
+
+.content {
+  padding: 24px;
+  padding-bottom: 72px;
+}
+
+.header {
+  margin-bottom: 18px;
+}
+
+.title {
+  color: #111827;
+  font-size: 26px;
+  font-weight: 700;
+}
+
+.subtitle,
+.result-line,
+.result-text,
+.hint-text {
+  margin-top: 8px;
+  color: #4b5563;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.panel {
+  padding: 16px;
+  border-radius: 8px;
+  background-color: #ffffff;
+  margin-bottom: 14px;
+}
+
+.section-title {
+  color: #111827;
+  font-size: 16px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.field-label {
+  margin-top: 12px;
+  color: #111827;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.field-input {
+  margin-top: 6px;
+  padding: 10px;
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.button {
+  margin-top: 12px;
+}
+</style>

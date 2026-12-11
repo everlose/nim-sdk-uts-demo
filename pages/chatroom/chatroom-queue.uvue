@@ -1,0 +1,350 @@
+<template>
+  <scroll-view class="page" :scroll-y="true">
+    <view class="content">
+      <view class="header">
+        <text class="title">Chatroom 队列</text>
+        <text class="subtitle">queueInit / Offer / Poll / Peek / List / Drop / BatchUpdate</text>
+      </view>
+
+      <view class="panel">
+        <text class="result-line">账号：{{ currentAccount }}</text>
+        <text class="result-line">状态：{{ ready ? '已进入聊天室' : '未进入聊天室' }}</text>
+      </view>
+
+      <view class="panel">
+        <text class="section-title">队列初始化</text>
+        <text class="field-label">size</text>
+        <input class="field-input" v-model="sizeText" placeholder="100" />
+        <button class="button" type="primary" :disabled="running || !ready" @tap="queueInit">queueInit</button>
+      </view>
+
+      <view class="panel">
+        <text class="section-title">队列元素</text>
+        <text class="field-label">elementKey / elementValue</text>
+        <input class="field-input" v-model="elementKey" placeholder="key1" />
+        <input class="field-input" v-model="elementValue" placeholder="value1" />
+        <text class="field-label">transient（true/false） / elementOwnerAccountId</text>
+        <input class="field-input" v-model="transientText" placeholder="false" />
+        <input class="field-input" v-model="elementOwnerAccountId" placeholder="可空" />
+        <button class="button" :disabled="running || !ready" @tap="queueOffer">queueOffer</button>
+        <text class="field-label">poll 的 elementKey（空表示 poll 队首）</text>
+        <input class="field-input" v-model="pollKey" placeholder="可空" />
+        <button class="button" :disabled="running || !ready" @tap="queuePoll">queuePoll</button>
+        <button class="button" :disabled="running || !ready" @tap="queuePeek">queuePeek</button>
+        <button class="button" :disabled="running || !ready" @tap="queueList">queueList</button>
+        <button class="button" :disabled="running || !ready" @tap="queueDrop">queueDrop</button>
+      </view>
+
+      <view class="panel">
+        <text class="section-title">queueBatchUpdate</text>
+        <text class="field-label">第二组 key / value</text>
+        <input class="field-input" v-model="batchKey2" placeholder="key2" />
+        <input class="field-input" v-model="batchValue2" placeholder="value2" />
+        <text class="field-label">notificationEnabled（true/false） / notificationExtension</text>
+        <input class="field-input" v-model="batchNotificationEnabled" placeholder="true" />
+        <input class="field-input" v-model="batchNotificationExtension" placeholder="可空" />
+        <button class="button" :disabled="running || !ready" @tap="queueBatchUpdate">queueBatchUpdate</button>
+      </view>
+
+      <view class="panel">
+        <text class="section-title">模块事件（自动监听）</text>
+        <text class="hint-text">onChatroomQueueOffered / onChatroomQueuePolled / onChatroomQueueDropped / onChatroomQueuePartCleared / onChatroomQueueBatchUpdated / onChatroomQueueBatchOffered</text>
+        <button class="button" :disabled="!ready || queueListenerActive" @tap="registerQueueListener">注册队列监听</button>
+        <button class="button" :disabled="!ready || !queueListenerActive" @tap="removeQueueListener">移除队列监听</button>
+        <text class="result-text">{{ queueLog.length == 0 ? '还没有队列事件。' : queueLog }}</text>
+      </view>
+
+      <view class="panel">
+        <text class="section-title">调用结果</text>
+        <text class="result-text">{{ resultText }}</text>
+        <text v-if="queueSummary.length > 0" class="message-log">{{ queueSummary }}</text>
+      </view>
+    </view>
+  </scroll-view>
+</template>
+
+<script setup lang="uts">
+import {
+  V2NIMChatroomQueueElement,
+  V2NIMChatroomQueueListener,
+  V2NIMChatroomQueueOfferParams
+} from '@/uni_modules/nim-uts-sdk'
+import {
+  getChatroomQueueService,
+  getCurrentAccountId,
+  isChatroomEntered
+} from '@/pages/common/chatroom-session.uts'
+import { toastException, toastFailure, toastSuccess } from '@/pages/common/chatroom-toast.uts'
+
+const currentAccount = ref(getCurrentAccountId())
+const ready = ref(isChatroomEntered())
+const running = ref(false)
+const resultText = ref('未调用。')
+const queueSummary = ref('')
+const queueLog = ref('')
+const sizeText = ref('100')
+const elementKey = ref('key1')
+const elementValue = ref('value1')
+const transientText = ref('false')
+const elementOwnerAccountId = ref('')
+const pollKey = ref('')
+const batchKey2 = ref('key2')
+const batchValue2 = ref('value2')
+const batchNotificationEnabled = ref('true')
+const batchNotificationExtension = ref('')
+let queueListener: V2NIMChatroomQueueListener | null = null
+const QUEUE_LISTENER_ID = 'chatroom-queue-listener-' + Date.now().toString()
+const queueListenerActive = ref(false)
+
+function refreshState() {
+  currentAccount.value = getCurrentAccountId()
+  ready.value = isChatroomEntered()
+  if (ready.value) {
+    registerQueueListener()
+  } else {
+    removeQueueListener()
+  }
+}
+
+function numberOr(text: string, fallback: number): number {
+  const value = parseInt(text)
+  return isNaN(value) ? fallback : value
+}
+
+function boolValue(text: string): boolean {
+  return text == 'true' || text == '1'
+}
+
+function appendQueueLog(event: string, data: any) {
+  const line = event + ': ' + JSON.stringify(data)
+  queueLog.value = queueLog.value.length == 0 ? line : queueLog.value + '\n' + line
+  console.log('[chatroom-queue] ' + line)
+}
+
+function summarizeQueue(elements: V2NIMChatroomQueueElement[]): string {
+  let summary = ''
+  for (let i = 0; i < elements.length; i++) {
+    const element = elements[i]
+    summary = summary + '[' + i.toString() + '] ' + element.key + ' = ' + element.value + '\n'
+  }
+  return summary
+}
+
+function queueServiceOrNull(): any | null {
+  const service = getChatroomQueueService()
+  if (service == null) {
+    resultText.value = '聊天室队列 service 未初始化。'
+    toastFailure('队列接口', -1)
+  }
+  return service
+}
+
+function call(label: string, task: Promise<any>) {
+  running.value = true
+  resultText.value = label + ' 调用中...'
+  task.then((res: any) => {
+    running.value = false
+    resultText.value = label + '\n' + JSON.stringify(res)
+    if (res.code == 200) {
+      toastSuccess(label)
+    } else {
+      toastFailure(label, res.code)
+    }
+  }).catch((error: any) => {
+    running.value = false
+    resultText.value = label + ' 异常：' + error
+    toastException(label)
+  })
+}
+
+function queueInit() {
+  const service = queueServiceOrNull()
+  if (service == null) return
+  call('queueInit', service.queueInit(numberOr(sizeText.value, 100)))
+}
+
+function queueOffer() {
+  const service = queueServiceOrNull()
+  if (service == null) return
+  const params: V2NIMChatroomQueueOfferParams = {
+    elementKey: elementKey.value,
+    elementValue: elementValue.value,
+    transient: boolValue(transientText.value)
+  }
+  if (elementOwnerAccountId.value.length > 0) {
+    params.elementOwnerAccountId = elementOwnerAccountId.value
+  }
+  call('queueOffer', service.queueOffer(params))
+}
+
+function queuePoll() {
+  const service = queueServiceOrNull()
+  if (service == null) return
+  const key = pollKey.value.length == 0 ? null : pollKey.value
+  call('queuePoll', service.queuePoll(key))
+}
+
+function queuePeek() {
+  const service = queueServiceOrNull()
+  if (service == null) return
+  call('queuePeek', service.queuePeek())
+}
+
+function queueList() {
+  const service = queueServiceOrNull()
+  if (service == null) return
+  running.value = true
+  resultText.value = 'queueList 调用中...'
+  service.queueList().then((res: any) => {
+    running.value = false
+    resultText.value = 'queueList\n' + JSON.stringify(res)
+    if (res.data != null && res.code == 200) {
+      queueSummary.value = summarizeQueue(res.data!)
+      toastSuccess('queueList')
+    } else {
+      queueSummary.value = ''
+      toastFailure('queueList', res.code)
+    }
+  }).catch((error: any) => {
+    running.value = false
+    resultText.value = 'queueList 异常：' + error
+    queueSummary.value = ''
+    toastException('queueList')
+  })
+}
+
+function queueDrop() {
+  const service = queueServiceOrNull()
+  if (service == null) return
+  call('queueDrop', service.queueDrop())
+}
+
+function queueBatchUpdate() {
+  const service = queueServiceOrNull()
+  if (service == null) return
+  const elements: V2NIMChatroomQueueElement[] = []
+  if (elementKey.value.length > 0) {
+    elements.push({ key: elementKey.value, value: elementValue.value })
+  }
+  if (batchKey2.value.length > 0) {
+    elements.push({ key: batchKey2.value, value: batchValue2.value })
+  }
+  if (elements.length == 0) {
+    resultText.value = '至少填写一组 key/value。'
+    return
+  }
+  call('queueBatchUpdate', service.queueBatchUpdate(elements, boolValue(batchNotificationEnabled.value), batchNotificationExtension.value.length == 0 ? null : batchNotificationExtension.value))
+}
+
+function registerQueueListener() {
+  const service = getChatroomQueueService()
+  if (service == null || queueListener != null) return
+  const listener: V2NIMChatroomQueueListener = {
+    onChatroomQueueOffered: (element: V2NIMChatroomQueueElement) => appendQueueLog('offered', element),
+    onChatroomQueuePolled: (element: V2NIMChatroomQueueElement) => appendQueueLog('polled', element),
+    onChatroomQueueDropped: () => appendQueueLog('dropped', null),
+    onChatroomQueuePartCleared: (elements: V2NIMChatroomQueueElement[]) => appendQueueLog('partCleared', elements),
+    onChatroomQueueBatchUpdated: (elements: V2NIMChatroomQueueElement[]) => appendQueueLog('batchUpdated', elements),
+    onChatroomQueueBatchOffered: (elements: V2NIMChatroomQueueElement[]) => appendQueueLog('batchOffered', elements)
+  }
+  queueListener = listener
+  queueListenerActive.value = true
+  service.addQueueListener(listener, QUEUE_LISTENER_ID)
+  appendQueueLog('listener', 'registered')
+}
+
+function removeQueueListener() {
+  const service = getChatroomQueueService()
+  if (service == null || queueListener == null) return
+  service.removeQueueListener(queueListener!, QUEUE_LISTENER_ID)
+  queueListener = null
+  queueListenerActive.value = false
+  appendQueueLog('listener', 'removed')
+}
+
+refreshState()
+
+onShow(() => {
+  refreshState()
+})
+
+onUnload(() => {
+  removeQueueListener()
+})
+</script>
+
+<style>
+.page {
+  flex: 1;
+  height: 100%;
+  background-color: #f5f7fa;
+}
+
+.content {
+  padding: 24px;
+  padding-bottom: 72px;
+}
+
+.header {
+  margin-bottom: 18px;
+}
+
+.title {
+  color: #111827;
+  font-size: 26px;
+  font-weight: 700;
+}
+
+.subtitle,
+.result-line,
+.result-text,
+.hint-text {
+  margin-top: 8px;
+  color: #4b5563;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.panel {
+  padding: 16px;
+  border-radius: 8px;
+  background-color: #ffffff;
+  margin-bottom: 14px;
+}
+
+.section-title {
+  color: #111827;
+  font-size: 16px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.field-label {
+  margin-top: 12px;
+  color: #111827;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.field-input {
+  margin-top: 6px;
+  padding: 10px;
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.button {
+  margin-top: 12px;
+}
+
+.message-log {
+  margin-top: 10px;
+  padding: 10px;
+  border-radius: 6px;
+  background-color: #f3f4f6;
+  color: #111827;
+  font-size: 12px;
+  line-height: 18px;
+}
+</style>

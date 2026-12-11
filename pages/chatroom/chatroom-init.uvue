@@ -1,0 +1,356 @@
+<template>
+	<scroll-view class="page" :scroll-y="true">
+		<view class="header">
+			<text class="title">Chatroom Demo</text>
+			<text class="subtitle">独立聊天室：初始化并进入后，可测试消息、成员和队列。</text>
+		</view>
+
+		<view class="panel">
+			<text class="panel-title">1. 初始化</text>
+			<view class="field">
+				<text class="label">appKey</text>
+				<input class="input" :value="appKey" placeholder="请输入云信 appKey" @input="onAppKeyInput" />
+			</view>
+			<view class="button-row">
+				<button class="action-btn action-primary" :disabled="running" @tap="handleInit">初始化</button>
+				<button class="action-btn" :disabled="running || !initialized" @tap="handleReset">重置客户端</button>
+				<text class="state-text" :class="initialized ? 'state-on' : 'state-off'">
+					{{ initialized ? '已初始化' : '未初始化' }}
+				</text>
+			</view>
+			<text class="result-text">{{ initResult }}</text>
+			<text v-if="clientInstanceId >= 0" class="result-text">clientInstanceId：{{ clientInstanceId }}</text>
+		</view>
+
+		<view class="panel">
+			<text class="panel-title">2. 进入聊天室</text>
+			<view class="field">
+				<text class="label">账号 ID</text>
+				<input class="input" :value="accountId" placeholder="聊天室登录账号" @input="onAccountIdInput" />
+			</view>
+			<view class="field">
+				<text class="label">Token</text>
+				<input class="input" :value="token" placeholder="聊天室登录 Token" @input="onTokenInput" />
+			</view>
+			<view class="field">
+				<text class="label">聊天室 ID</text>
+				<input class="input" :value="roomId" placeholder="roomId" @input="onRoomIdInput" />
+			</view>
+			<view class="field">
+				<text class="label">聊天室昵称</text>
+				<input class="input" :value="roomNick" placeholder="不填则使用账号 ID" @input="onRoomNickInput" />
+			</view>
+			<view class="button-row">
+				<button class="action-btn action-primary" :disabled="running || !initialized || entered" @tap="handleEnter">进入聊天室</button>
+				<button class="action-btn" :disabled="running || !entered" @tap="handleExit">退出聊天室</button>
+			</view>
+			<text class="state-text" :class="entered ? 'state-on' : 'state-off'">
+				当前状态：{{ entered ? '已进入聊天室' : '未进入聊天室' }}
+			</text>
+			<text class="result-text">{{ enterResult }}</text>
+			<view v-if="entered" class="button-row">
+				<button class="action-btn action-primary" @tap="openMessagePage">收发消息</button>
+				<button class="action-btn" @tap="openMemberPage">成员管理</button>
+				<button class="action-btn" @tap="openQueuePage">队列管理</button>
+			</view>
+		</view>
+
+		<view class="panel result-panel">
+			<text class="panel-title">说明</text>
+			<text class="hint-text">IM 与 Chatroom 共用 appKey。如果先初始化了 IM，只要 appKey 相同，这里可以直接复用已初始化的 SDK 创建聊天室客户端。</text>
+			<text class="hint-text">进入聊天室后可从下方按钮打开消息、成员、队列页面；三个页面分别演示主要 API 与监听事件。</text>
+		</view>
+	</scroll-view>
+</template>
+
+<script setup lang="uts">
+	import {
+		initNIMSDKJson,
+		V2NIMChatroomClient,
+		NIMResult,
+		V2NIMChatroomEnterParams,
+		V2NIMChatroomEnterResult
+	} from '@/uni_modules/nim-uts-sdk'
+	import { DEMO_APP_CONFIG } from '../common/demo-config.uts'
+	import { getStoredString, setStoredString } from '../common/demo-utils.uts'
+	import { isDemoSdkInitialized, markDemoSdkInitialized } from '../common/demo-sdk-state.uts'
+	import {
+		ensureChatroomClient,
+		getChatroomClient,
+		markChatroomEntered,
+		markChatroomExited,
+		resetChatroomSession
+	} from '../common/chatroom-session.uts'
+
+	const appKey = ref(getStoredString('demo_appkey', DEMO_APP_CONFIG.appKey) as string)
+	const accountId = ref(getStoredString('demo_accountId', DEMO_APP_CONFIG.accountId) as string)
+	const token = ref(getStoredString('demo_token', DEMO_APP_CONFIG.token) as string)
+	const roomId = ref(getStoredString('demo_chatroom_roomId', DEMO_APP_CONFIG.chatroomId) as string)
+	const roomNick = ref(getStoredString('demo_chatroom_roomNick', DEMO_APP_CONFIG.chatroomNick) as string)
+
+	const initialized = ref(false as boolean)
+	const entered = ref(false as boolean)
+	const running = ref(false as boolean)
+	const initResult = ref('等待初始化。' as string)
+	const enterResult = ref('未调用。' as string)
+	const clientInstanceId = ref(-1 as number)
+
+	const ensureClient = () : V2NIMChatroomClient => {
+		return ensureChatroomClient()
+	}
+
+	const onAppKeyInput = (e : InputEvent) => {
+		appKey.value = e.detail.value
+	}
+
+	const onAccountIdInput = (e : InputEvent) => {
+		accountId.value = e.detail.value
+	}
+
+	const onTokenInput = (e : InputEvent) => {
+		token.value = e.detail.value
+	}
+
+	const onRoomIdInput = (e : InputEvent) => {
+		roomId.value = e.detail.value
+	}
+
+	const onRoomNickInput = (e : InputEvent) => {
+		roomNick.value = e.detail.value
+	}
+
+	const handleInit = () => {
+		if (appKey.value.length == 0) {
+			uni.showToast({ title: '请填写 appKey', icon: 'none' })
+			return
+		}
+		if (isDemoSdkInitialized(appKey.value)) {
+			const client = ensureClient()
+			clientInstanceId.value = client.getInstanceId()
+			initialized.value = true
+			initResult.value = '当前进程已使用同一 appKey 初始化，已复用 SDK。'
+			uni.showToast({ title: '已初始化', icon: 'none' })
+			return
+		}
+
+		running.value = true
+		initialized.value = false
+		initResult.value = '初始化中...'
+
+		initNIMSDKJson({
+			appKey: appKey.value
+		} as UTSJSONObject).then((res : NIMResult<UTSJSONObject>) => {
+			running.value = false
+			if (res.code == 200) {
+				markDemoSdkInitialized(appKey.value)
+				setStoredString('demo_appkey', appKey.value)
+				const client = ensureClient()
+				clientInstanceId.value = client.getInstanceId()
+				initialized.value = true
+				initResult.value = JSON.stringify(res)
+				uni.showToast({ title: '初始化成功', icon: 'success' })
+			} else {
+				initialized.value = false
+				initResult.value = JSON.stringify(res)
+				uni.showToast({ title: '初始化失败：' + res.code.toString(), icon: 'none', duration: 3000 })
+			}
+		}).catch((error : any) => {
+			running.value = false
+			initialized.value = false
+			initResult.value = '初始化异常：' + error
+			uni.showToast({ title: '初始化异常', icon: 'none', duration: 3000 })
+		})
+	}
+
+	const handleReset = () => {
+		resetChatroomSession()
+		initialized.value = false
+		entered.value = false
+		clientInstanceId.value = -1
+		initResult.value = '已重置聊天室客户端，SDK 初始化状态保留。'
+		enterResult.value = '未调用。'
+	}
+
+	const handleEnter = () => {
+		if (accountId.value.length == 0) {
+			uni.showToast({ title: '请填写账号 ID', icon: 'none' })
+			return
+		}
+		if (token.value.length == 0) {
+			uni.showToast({ title: '请填写 Token', icon: 'none' })
+			return
+		}
+		if (roomId.value.length == 0) {
+			uni.showToast({ title: '请填写聊天室 ID', icon: 'none' })
+			return
+		}
+
+		const client = ensureClient()
+		const params : V2NIMChatroomEnterParams = {
+			accountId: accountId.value,
+			token: token.value,
+			enableLbs: true,
+			roomNick: roomNick.value.length > 0 ? roomNick.value : accountId.value,
+			roomAvatar: ''
+		}
+
+		running.value = true
+		enterResult.value = '进入中...'
+		client.enter(roomId.value, params).then((res : NIMResult<V2NIMChatroomEnterResult>) => {
+			running.value = false
+			enterResult.value = JSON.stringify(res)
+			if (res.code == 200) {
+				entered.value = true
+				markChatroomEntered(roomId.value, accountId.value, roomNick.value.length > 0 ? roomNick.value : accountId.value, '')
+				setStoredString('demo_accountId', accountId.value)
+				setStoredString('demo_token', token.value)
+				setStoredString('demo_chatroom_roomId', roomId.value)
+				setStoredString('demo_chatroom_roomNick', roomNick.value)
+				uni.showToast({ title: '进入聊天室成功', icon: 'success' })
+			} else {
+				entered.value = false
+				uni.showToast({ title: '进入失败：' + res.code.toString(), icon: 'none', duration: 3000 })
+			}
+		}).catch((error : any) => {
+			running.value = false
+			entered.value = false
+			enterResult.value = '进入异常：' + error
+			uni.showToast({ title: '进入聊天室异常', icon: 'none', duration: 3000 })
+		})
+	}
+
+	const handleExit = () => {
+		const client = getChatroomClient()
+		if (client == null) {
+			markChatroomExited()
+			entered.value = false
+			return
+		}
+		client.exit()
+		markChatroomExited()
+		entered.value = false
+		enterResult.value = '已退出聊天室。'
+		uni.showToast({ title: '已退出聊天室', icon: 'none' })
+	}
+
+	const openMessagePage = () => {
+		uni.navigateTo({ url: '/pages/chatroom/chatroom-message' })
+	}
+
+	const openMemberPage = () => {
+		uni.navigateTo({ url: '/pages/chatroom/chatroom-member' })
+	}
+
+	const openQueuePage = () => {
+		uni.navigateTo({ url: '/pages/chatroom/chatroom-queue' })
+	}
+</script>
+
+<style>
+	.page {
+		flex: 1;
+		padding: 32rpx;
+		background-color: #f5f7fb;
+	}
+
+	.header {
+		margin: 8rpx 4rpx 28rpx;
+	}
+
+	.title {
+		font-size: 42rpx;
+		font-weight: 600;
+		color: #111827;
+	}
+
+	.subtitle {
+		margin-top: 12rpx;
+		font-size: 26rpx;
+		line-height: 38rpx;
+		color: #6b7280;
+	}
+
+	.panel {
+		margin-bottom: 24rpx;
+		padding: 26rpx;
+		border-radius: 18rpx;
+		background-color: #ffffff;
+		border-width: 1rpx;
+		border-color: #e5e8ef;
+	}
+
+	.panel-title {
+		margin-bottom: 18rpx;
+		font-size: 32rpx;
+		font-weight: 600;
+		color: #111827;
+	}
+
+	.field {
+		margin-top: 16rpx;
+	}
+
+	.label {
+		font-size: 24rpx;
+		color: #4b5563;
+	}
+
+	.input {
+		margin-top: 8rpx;
+		height: 76rpx;
+		padding: 0 20rpx;
+		border-radius: 12rpx;
+		background-color: #f9fafb;
+		border-width: 1rpx;
+		border-color: #e5e7eb;
+		font-size: 26rpx;
+	}
+
+	.button-row {
+		flex-direction: row;
+		flex-wrap: wrap;
+		align-items: center;
+		margin-top: 20rpx;
+	}
+
+	.action-btn {
+		margin-right: 16rpx;
+		margin-bottom: 12rpx;
+		font-size: 26rpx;
+	}
+
+	.action-primary {
+		color: #ffffff;
+		background-color: #2563eb;
+	}
+
+	.state-text {
+		font-size: 24rpx;
+	}
+
+	.state-on {
+		color: #16a34a;
+	}
+
+	.state-off {
+		color: #9ca3af;
+	}
+
+	.result-text {
+		margin-top: 16rpx;
+		font-size: 24rpx;
+		line-height: 34rpx;
+		color: #4b5563;
+	}
+
+	.hint-text {
+		margin-top: 10rpx;
+		font-size: 24rpx;
+		line-height: 36rpx;
+		color: #6b7280;
+	}
+
+	.result-panel {
+		background-color: #f8fafc;
+	}
+</style>

@@ -1,0 +1,23 @@
+// Public GitHub demo configuration.
+//
+// Keep this file free of real credentials. Fill the values locally when
+// running the demo and do not commit appKey / accountId / token.
+//
+// The inputs on each page still override these defaults and are cached
+// locally, so the recommended flow is to leave this file empty and fill the
+// form once in the app.
+export type DemoAppConfig = {
+  appKey : string,
+  accountId : string,
+  token : string,
+  chatroomId : string,
+  chatroomNick : string
+}
+
+export const DEMO_APP_CONFIG : DemoAppConfig = {
+  appKey: '',
+  accountId: '',
+  token: '',
+  chatroomId: '',
+  chatroomNick: ''
+}
