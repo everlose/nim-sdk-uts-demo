@@ -10,6 +10,15 @@ export function getStoredString(key : string, defaultValue : string) : string {
 	return defaultValue
 }
 
+
+/** 配置优先：DEMO_APP_CONFIG 有值时用它，否则读取本机上次填写的缓存。 */
+export function getConfigOrStoredString(configValue : string, key : string) : string {
+	if (configValue.length > 0) {
+		return configValue
+	}
+	return getStoredString(key, '')
+}
+
 export function setStoredString(key : string, value : string) {
 	// iOS 使用异步接口，避免 setStorageSync 返回值过桥异常；
 	// Android / Harmony 继续用同步接口，输入过程中即可落盘。

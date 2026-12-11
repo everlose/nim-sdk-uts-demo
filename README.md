@@ -15,7 +15,7 @@
 - Chatroom 会话：收发文本 / 图片 / 音频 / 视频消息，查询历史消息，监听消息和客户端状态
 - Chatroom 成员管理：成员查询、角色修改、拉黑、禁言、临时禁言、踢人、按标签查询/禁言，并监听成员事件
 - Chatroom 队列管理：queueInit / Offer / Poll / Peek / List / Drop / BatchUpdate，并监听队列事件
-- Chatroom 登录信息本地回填；提供“清空本地填写”，公开配置默认留空
+- Chatroom 登录信息配置优先、本地缓存兜底；提供“清空本地填写”，公开配置默认留空
 - IM 用户、好友、本地会话、消息、群 5 个常用模块接口测试
 - 页面底部展示接口调用和查询返回结果
 - 页面顶部监听状态区域展示监听回调内容
@@ -53,9 +53,12 @@ export const DEMO_APP_CONFIG : DemoAppConfig = {
 }
 ```
 
-运行时直接在页面的输入框里填写即可。Demo 会把 `appKey / accountId / token / chatroomId / chatroomNick`
-保存在本机 Storage（iOS 使用异步接口，Android / Harmony 使用同步接口），下次打开页面自动回填，不需要重复填写。
-Chatroom 初始化页提供“清空本地填写”按钮。也可以临时修改这个文件进行本地调试，但提交前必须把真实值清空。
+运行时直接在页面的输入框里填写即可。回填顺序是：**先用 `DEMO_APP_CONFIG` 中的非空字段；某个字段为空时，
+才读取本机上一次保存的值**。这样临时联调可以直接改 `DEMO_APP_CONFIG`，公开仓库保持为空时则复用本机输入。
+
+Demo 会把五个字段保存在本机 Storage（iOS 使用异步接口，Android / Harmony 使用同步接口），下次打开页面自动回填，
+不需要重复填写。Chatroom 初始化页提供“清空本地填写”按钮。也可以临时修改这个文件进行本地调试，
+但提交前必须把真实值清空。
 
 > 脱敏说明：公开仓库中的 `DEMO_APP_CONFIG` 必须保持为空；本机缓存只用于 Demo 回填，不会提交到 Git。
 > Token 输入框默认按密码显示。本地 Storage 不是加密保险箱，请只使用测试账号，并在共用设备上及时清空。

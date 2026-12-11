@@ -68,13 +68,13 @@
 	} from '@/uni_modules/nim-uts-sdk'
 	// 三端统一使用 initNIMSDKJson：配置走 JSON，结果走 Promise，避免 options 实例跨桥。
 	import { initNIMSDKJson } from '@/uni_modules/nim-uts-sdk'
-	import { getStoredString, setStoredString } from '../common/demo-utils.uts'
+	import { getConfigOrStoredString, setStoredString } from '../common/demo-utils.uts'
 	import { DEMO_APP_CONFIG } from '../common/demo-config.uts'
 	import { isDemoSdkInitialized, markDemoSdkInitialized } from '../common/demo-sdk-state.uts'
 
-	const appkey = ref(getStoredString('demo_appkey', DEMO_APP_CONFIG.appKey) as string)
-	const accountId = ref(getStoredString('demo_accountId', DEMO_APP_CONFIG.accountId) as string)
-	const token = ref(getStoredString('demo_token', DEMO_APP_CONFIG.token) as string)
+	const appkey = ref(getConfigOrStoredString(DEMO_APP_CONFIG.appKey, 'demo_appkey') as string)
+	const accountId = ref(getConfigOrStoredString(DEMO_APP_CONFIG.accountId, 'demo_accountId') as string)
+	const token = ref(getConfigOrStoredString(DEMO_APP_CONFIG.token, 'demo_token') as string)
 	// 初始化状态只代表当前进程的原生 SDK 实例，不能跨进程持久化。
 	const initialized = ref(false as boolean)
 	const loginStatus = ref('logout' as string)
