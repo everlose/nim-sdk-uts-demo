@@ -2,10 +2,15 @@
 
 网易云信 IM / 独立聊天室 `nim-uts-sdk`（UTS 插件）的 uni-app x 演示工程。一套代码可编译到 Android / iOS / 鸿蒙三端。
 
+> 当前版本：1.0.3-beta2。三端统一使用 `initNIMSDKJson(options): Promise<...>` 初始化；登录支持 `login` 与
+> `loginWithProviders`（iOS 的动态 token provider 受桥接限制，需传 `null` 使用静态 token）。
+
 ## 功能
 
+- 初始化 `nim-uts-sdk`（`initNIMSDKJson`，Android / iOS / 鸿蒙统一 Promise 形态）
+- 登录 / 动态 token 登录（`login` / `loginWithProviders`，iOS 走静态 token 路径）
+- 登录 / 登出 / 登录状态监听
 - 首页选择 **IM** 或 **Chatroom** 两个入口
-- IM：初始化、登录 / 登出 / 登录状态监听
 - Chatroom：独立聊天室初始化、登录、进入 / 退出聊天室（不依赖 IM 登录）
 - Chatroom 会话：收发文本 / 图片 / 音频 / 视频消息，查询历史消息，监听消息和客户端状态
 - Chatroom 成员管理：成员查询、角色修改、拉黑、禁言、临时禁言、踢人、按标签查询/禁言，并监听成员事件
@@ -22,11 +27,16 @@
 
 本仓库已将 `uni_modules/nim-uts-sdk` 加入 `.gitignore`，克隆后工程里**没有这个插件**。
 
-请使用 **1.0.3-beta2 及以上**的本地插件版本：该版本包含独立聊天室 API、`initNIMSDKJson` 入口，
+请使用 **1.0.3-beta2 及以上**的本地插件版本：该版本包含独立聊天室 API、三端统一的 `initNIMSDKJson` 入口，
 以及消息 / 好友等公共方法内部的 `any -> 原生类型` 归一化逻辑（`createTextMessage`、`sendMessage`、
 `getMessageList`、`addFriend` 等）。**市场版旧插件没有这些能力**，直接导入会编译失败或出现跨桥类型错误。
 
-把 `uni_modules/nim-uts-sdk` 指向包含上述能力的本地插件目录（软链接或直接拷贝均可）。
+把 `uni_modules/nim-uts-sdk` 指向包含上述能力的本地插件目录（软链接或直接拷贝均可）：
+
+```sh
+ln -s /path/to/nim-uts-sdk/uni_modules/nim-uts-sdk uni_modules/nim-uts-sdk
+# cp -R /path/to/nim-uts-sdk/uni_modules/nim-uts-sdk uni_modules/nim-uts-sdk
+```
 
 ### 1. 云信账号信息（必填）
 
@@ -158,20 +168,23 @@ if (status == LOGIN_STATUS_LOGINED) { /* ... */ }
 initNIMSDK({ options: new AndroidSDKOptions(), success: ..., fail: ... })
 ```
 
-Android / Harmony 蒸汽模式改用插件新增的 `initNIMSDKJson`：配置走 JSON，结果走 Promise，
-`SDKOptions` 由插件按 JSON 字段构造；options 里只支持可 JSON 化的字段，嵌套回调类配置会被判为不支持并返回 fail：
+Android / iOS / 鸿蒙三端统一改用 `initNIMSDKJson(options): Promise<NIMResult<UTSJSONObject>>`：
+配置走 JSON，结果走 Promise（成功 `code = 200`、`data = null`，失败也 resolve），页面不再传回调参数：
 
 ```uts
 initNIMSDKJson({ appKey: appkey.value } as UTSJSONObject).then((res) => {
 	if (res.code == 200) {
 		// 初始化成功
+	} else {
+		// res.code / res.desc 为失败原因
 	}
 })
 ```
 
-对应实现见 `uni_modules/nim-uts-sdk/utssdk/app-android/Initialize.uts` 的 `initNIMSDKJson`
-（市场版旧插件默认没有这个入口，需要按本工程内的版本使用）。IM 页 iOS 仍走 `initNIMSDK({ options })`；
-新增的 Chatroom 页统一使用 `initNIMSDKJson`。
+字段按平台对齐：Android 用 `AndroidSDKOptions` 字段、鸿蒙用 `HarmonySDKOptions` 字段、
+iOS 用当前 `IOSSDKOptions` 已支持的字段（`appKey`、`apnsCername`、`pkCername`、`v2`、`useV1Login`、`enableV2*`）。
+iOS 对 `serverConfig` / `mixPushConfig` / `authProvider` 等对象回调类字段以及 `avoidNosAccelerationBuckets`
+会明确返回失败，不会静默丢弃。
 
 #### 3. 登录：`login` + JSON option
 
@@ -180,6 +193,21 @@ SDK 已撤回 `loginJson`：Android 的 `login` 实现本身接收 `UTSJSONObjec
 
 ```uts
 loginService.login(accountId, token, { syncLevel: 0 })
+```
+
+动态 token / 第三方回调鉴权用 `loginWithProviders`，provider 必须作为**顶层函数参数**传入：
+
+| 平台 | provider 回调 | 说明 |
+| --- | --- | --- |
+| Android / 鸿蒙 | 支持 | 传 `tokenProvider` / `loginExtensionProvider`，原生在需要时同步取 token |
+| iOS | 不支持 | iOS 桥接层没有回调返回值通道，传非 null provider 会明确返回 `code = 2003`；请传 `null` 走静态 token 登录 |
+
+```uts
+// iOS：provider 传 null（静态 token）
+loginService.loginWithProviders(accountId, token, { authType: 1, syncLevel: 0 } as UTSJSONObject, null, null)
+
+// Android / 鸿蒙：provider 作为顶层回调
+loginService.loginWithProviders(accountId, token, { authType: 1, syncLevel: 0 } as UTSJSONObject, (id: string): string => token, null)
 ```
 
 #### 4. 消息：公共方法内部做 JSON 归一化
@@ -219,8 +247,8 @@ friendService.addFriend(accountId, { addMode: 2, postscript: 'hi' })
 - 当前 SDK 的跨桥策略是：`initNIMSDKJson` 单独处理初始化，Message / Friend / Team 等公共方法接收 `any`
   并在插件内做字段级归一化；`loginJson`、`addFriendJson`、消息 `*Json`、群 builder 以及 Setting / Storage 等
   `*Json` 镜像都已移除或不再需要。
-- 工程内 Android 专属逻辑（`#ifdef APP-ANDROID`）都加了 `TODO(iOS/Harmony/Web)` 注释；
-  当前只剩 `initNIMSDKJson` 一处平台差异。
+- 三端初始化已统一为 `initNIMSDKJson`（Promise），页面不再按平台拼 `SDKOptions`；
+  当前平台差异只剩「iOS 不支持 provider 回调」这一处，已在第 3 节说明。
 - 若真机遇到枚举入参抛 `ClassCastException`，说明对应接口还没有在插件内做字段级归一化，
   需要在插件侧补 `*FromBridge` / `*FromJson` 转换，而不是在页面侧硬转类型。
 - 蒸汽模式下页面自身即可滚动，根节点 `scroll-view` 的 `scroll-y` 属性会告警，可按需改回 `view`。
